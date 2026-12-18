@@ -29,10 +29,12 @@ func TestSandboxPipe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	e.ApplyOptions(isolate.WithExtraFiles(w))
 	res, err := e.Run(ctx, "/bin/sh", "-c", "printf debug; printf diagnostic >&2; printf answer >&3")
-	w.Close()
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if err != nil || res.ExitCode != 0 || res.Stdout != "debug" || res.Stderr != "diagnostic" {
 		t.Fatalf("result %+v err %v", res, err)
 	}

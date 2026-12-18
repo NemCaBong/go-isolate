@@ -32,7 +32,7 @@ esac
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		files[i] = f
 	}
 	e.ApplyOptions(isolate.WithExtraFiles(files...))
