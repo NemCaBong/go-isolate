@@ -1,5 +1,7 @@
 package isolate
 
+import "os"
+
 type ExecuteOption func(*Executor)
 
 // --- Basic Options ---
@@ -221,4 +223,13 @@ func WithAsGID(gid int) ExecuteOption {
 	return func(e *Executor) {
 		e.builder.AsGID(gid)
 	}
+}
+
+// WithExtraFiles replaces the extra open files passed to subsequent Run calls.
+// File i becomes descriptor 3+i in the sandbox. Non-empty lists automatically
+// enable --inherit-fds for Run only. WithExtraFiles() clears the list without
+// changing an explicit InheritFDs setting. Files remain owned by the caller.
+func WithExtraFiles(files ...*os.File) ExecuteOption {
+	snapshot := append([]*os.File(nil), files...)
+	return func(e *Executor) { e.extraFiles = snapshot }
 }

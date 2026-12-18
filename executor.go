@@ -39,8 +39,9 @@ type Result struct {
 // It is the single entry point for all isolate operations — both manual
 // lifecycle management and the reusable sandbox pattern.
 type Executor struct {
-	builder *Builder
-	workDir string
+	builder    *Builder
+	workDir    string
+	extraFiles []*os.File
 }
 
 // NewExecutor creates a new Executor from a Builder.
@@ -176,16 +177,30 @@ func (e *Executor) Init(ctx context.Context) (string, error) {
 	return e.workDir, nil
 }
 
+// BuildRun returns the command Run will execute, including executor-specific flags.
+func (e *Executor) BuildRun(program string, args ...string) *Command {
+	b := *e.builder
+	if len(e.extraFiles) != 0 {
+		b.InheritFDs()
+	}
+	return b.BuildRun(program, args...)
+}
+
 // Run executes a program inside the sandbox.
 //
 // NOTE: You must ensure the program/binary and any required input files
 // are already present inside the sandbox before calling Run. Use
 // WriteToSandbox or WriteReaderToSandbox to copy files after Init.
 func (e *Executor) Run(ctx context.Context, program string, args ...string) (*Result, error) {
-	cmd := e.builder.BuildRun(program, args...)
-	result, err := e.execute(ctx, cmd)
+	cmd := e.BuildRun(program, args...)
+	result, err := e.execute(ctx, cmd, e.extraFiles...)
 	if err != nil {
 		return nil, fmt.Errorf("run failed: %w", err)
+	}
+
+	if result.ExitCode <= 1 && e.workDir != "" {
+		result.Stdout = e.readRedirect(e.builder.stdout, result.Stdout)
+		result.Stderr = e.readRedirect(e.builder.stderr, result.Stderr)
 	}
 
 	// Attempt to parse meta-file if configured
@@ -200,6 +215,28 @@ func (e *Executor) Run(ctx context.Context, program string, args ...string) (*Re
 	}
 
 	return result, nil
+}
+
+// Redirections are relative to the box directory. After the sandbox stops,
+// ignore symlinks and special files left by the program.
+func (e *Executor) readRedirect(name, fallback string) string {
+	if !filepath.IsLocal(name) {
+		return fallback
+	}
+	path := filepath.Join(e.GetSandboxDir(), name)
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil || resolved != path {
+		return fallback
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return fallback
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fallback
+	}
+	return string(data)
 }
 
 // Cleanup removes the sandbox and its temporary files.
@@ -269,8 +306,10 @@ func (e *Executor) PrintCGRoot(ctx context.Context) (string, error) {
 }
 
 // execute runs an isolate command and captures output.
-func (e *Executor) execute(ctx context.Context, cmd *Command) (*Result, error) {
+func (e *Executor) execute(ctx context.Context, cmd *Command, files ...*os.File) (*Result, error) {
 	execCmd := exec.CommandContext(ctx, cmd.Path, cmd.Args...)
+
+	execCmd.ExtraFiles = files
 
 	var stdout, stderr bytes.Buffer
 	execCmd.Stdout = &stdout
@@ -281,19 +320,6 @@ func (e *Executor) execute(ctx context.Context, cmd *Command) (*Result, error) {
 	result := &Result{
 		Stdout: stdout.String(),
 		Stderr: stderr.String(),
-	}
-
-	if e.builder.stdout != "" && e.workDir != "" {
-		data, readErr := os.ReadFile(filepath.Join(e.workDir, e.builder.stdout))
-		if readErr == nil {
-			result.Stdout = string(data)
-		}
-	}
-	if e.builder.stderr != "" && e.workDir != "" {
-		data, readErr := os.ReadFile(filepath.Join(e.workDir, e.builder.stderr))
-		if readErr == nil {
-			result.Stderr = string(data)
-		}
 	}
 
 	if err != nil {

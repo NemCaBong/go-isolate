@@ -268,6 +268,20 @@ exec.ApplyOptions(
 | `StatusTimeout` | `TO` | Time limit exceeded |
 | `StatusInternalError` | `XX` | Internal sandbox error |
 
+### Passing extra files (Linux)
+
+```go
+executor.ApplyOptions(isolate.WithExtraFiles(writer))
+result, err := executor.Run(ctx, "./program") // writer is FD 3
+executor.ApplyOptions(isolate.WithExtraFiles()) // clear before reusing
+```
+
+The executor maps files to descriptors 3, 4, ... and enables
+`--inherit-fds` for Run only. Only pass files the program is allowed to
+access. The caller must keep files open through Run and close them afterwards.
+For pipes, drain the read end concurrently with Run to avoid blocking writes,
+then close the parent's writer before waiting for EOF.
+
 ## Project Structure
 
 ```
