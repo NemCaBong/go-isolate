@@ -107,7 +107,7 @@ func (d DirRule) String() string {
 
 	var sb strings.Builder
 	if d.Outside != "" && d.Outside != d.Inside {
-		sb.WriteString(fmt.Sprintf("%s=%s", d.Inside, d.Outside))
+		fmt.Fprintf(&sb, "%s=%s", d.Inside, d.Outside)
 	} else {
 		sb.WriteString(d.Inside)
 	}

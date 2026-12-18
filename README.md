@@ -268,6 +268,65 @@ exec.ApplyOptions(
 | `StatusTimeout` | `TO` | Time limit exceeded |
 | `StatusInternalError` | `XX` | Internal sandbox error |
 
+### Leasing sandbox IDs
+
+Create one pool per process and share it across workers. Both endpoints
+are inclusive. Pick IDs supported by the host's isolate configuration.
+Processes sharing the same sandbox directories and locks need disjoint ranges.
+
+```go
+// Read GO_ISOLATE_BOX_ID_RANGE, with a caller-defined fallback.
+ids, err := isolate.BoxRangeFromEnv("", isolate.BoxRange{Start: 100, End: 109})
+if err != nil {
+    return err
+}
+pool, err := isolate.NewBoxPool(ids.Start, ids.End)
+if err != nil {
+    return err
+}
+```
+
+Use `BoxRangeFromEnv("run", defaults)` to read `GO_ISOLATE_RUN_BOX_ID_RANGE`
+instead. Values use the form `100-109`. Unset variables use the fallback.
+Invalid ranges and empty values return an error. The library only reads
+environment variables when this helper is called.
+
+```go
+func run(ctx context.Context, pool *isolate.BoxPool) error {
+    lease, err := pool.Acquire(ctx)
+    if err != nil {
+        return err
+    }
+    defer lease.Release()
+    executor := isolate.New().BoxID(lease.ID()).Exec()
+    if _, err := executor.Init(ctx); err != nil {
+        return err
+    }
+    defer executor.Cleanup(context.Background())
+    _, err = executor.Run(ctx, "/bin/true")
+    return err
+}
+```
+
+IDs are allocated on demand. A release hands the ID directly to the oldest
+queued caller, waking only that caller. With no waiters, the pool recycles
+the ID. Use `lease, ok := pool.TryAcquire()` to skip waiting when full.
+Release is idempotent and separate from isolate cleanup.
+
+### Passing extra files (Linux)
+
+```go
+executor.ApplyOptions(isolate.WithExtraFiles(writer))
+result, err := executor.Run(ctx, "./program") // writer is FD 3
+executor.ApplyOptions(isolate.WithExtraFiles()) // clear before reusing
+```
+
+The executor maps files to descriptors 3, 4, ... and enables
+`--inherit-fds` for Run only. Only pass files the program is allowed to
+access. The caller must keep files open through Run and close them afterwards.
+For pipes, drain the read end concurrently with Run to avoid blocking writes,
+then close the parent's writer before waiting for EOF.
+
 ## Project Structure
 
 ```
